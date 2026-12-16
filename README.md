@@ -51,6 +51,14 @@ stac-search snapshot 52.59 41.50 --size 2 -n 3
 stac-search snapshot 52.59 41.50 --date 2026-05-01/2026-09-30 -n 10
 ```
 
+Or frame the image on your own zones (a JSON list of records with `name` and
+`geometry`, or a GeoJSON FeatureCollection) and draw their outlines in yellow:
+
+```bash
+stac-search snapshot --zones geozones.json --match "с. Котовское" --margin 0.7 \
+    --date 2026-04-01/2026-11-01 -n 100 --max-local-cloud 5
+```
+
 Get latitude/longitude by right-clicking the place in Google Maps or Yandex Maps.
 Clouds are checked over your square itself (scene classification layer), not the whole tile.
 

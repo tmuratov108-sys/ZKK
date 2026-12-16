@@ -108,7 +108,43 @@ def bbox_around(lat: float, lon: float, size_km: float) -> list[float]:
     return [lon - half_lon, lat - half_lat, lon + half_lon, lat + half_lat]
 
 
-def crop_visual(href: str, bbox: Sequence[float], out_path: str | Path, upscale: int = 4) -> Path:
+def load_zones(path: str | Path, match: str | None = None) -> list[dict]:
+    """Read zones from a JSON list of {"name", "geometry"} records or a GeoJSON FeatureCollection,
+    keeping those whose name contains `match` (case-insensitive)."""
+    import json
+
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(data, dict) and data.get("type") == "FeatureCollection":
+        data = [{"name": f.get("properties", {}).get("name", ""), "geometry": f["geometry"]} for f in data["features"]]
+    if match:
+        data = [z for z in data if match.lower() in (z.get("name") or "").lower()]
+    return data
+
+
+def _rings(geometry: dict) -> list[list[list[float]]]:
+    coords = geometry["coordinates"]
+    if geometry["type"] == "Polygon":
+        return list(coords)
+    if geometry["type"] == "MultiPolygon":
+        return [ring for poly in coords for ring in poly]
+    return []
+
+
+def zones_bbox(zones: Sequence[dict], margin_km: float = 0.5) -> list[float]:
+    """Extent of all zones plus margin_km on every side."""
+    import math
+
+    pts = [pt for z in zones for ring in _rings(z["geometry"]) for pt in ring]
+    if not pts:
+        raise ValueError("no polygons in the selected zones")
+    lons, lats = [p[0] for p in pts], [p[1] for p in pts]
+    dlat = margin_km / 111.32
+    dlon = margin_km / (111.32 * math.cos(math.radians(sum(lats) / len(lats))))
+    return [min(lons) - dlon, min(lats) - dlat, max(lons) + dlon, max(lats) + dlat]
+
+
+def crop_visual(href: str, bbox: Sequence[float], out_path: str | Path, upscale: int = 4,
+                outlines: Sequence[dict] | None = None, label: str | None = None) -> Path:
     """Cut bbox out of a true-colour Cloud-Optimized GeoTIFF and save it as PNG/JPEG.
 
     Only the needed part of the (hundreds of MB) file is read over HTTP.
@@ -124,13 +160,33 @@ def crop_visual(href: str, bbox: Sequence[float], out_path: str | Path, upscale:
         bounds = transform_bounds("EPSG:4326", src.crs, *bbox)
         window = from_bounds(*bounds, transform=src.transform).round_offsets().round_lengths()
         data = src.read([1, 2, 3], window=window, boundless=True, fill_value=0)
+        crs, win_transform = src.crs, src.window_transform(window)
     img = Image.fromarray(np.moveaxis(data, 0, -1).astype("uint8"))
     if upscale > 1:
         img = img.resize((img.width * upscale, img.height * upscale), Image.NEAREST)
+    if outlines or label:
+        _draw_overlay(img, outlines or [], crs, win_transform, upscale, label)
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path)
     return out_path
+
+
+def _draw_overlay(img, zones, crs, win_transform, upscale, label) -> None:
+    from PIL import ImageDraw
+    from rasterio.warp import transform as reproject
+
+    draw = ImageDraw.Draw(img)
+    inv = ~win_transform
+    for z in zones:
+        for ring in _rings(z["geometry"]):
+            xs, ys = reproject("EPSG:4326", crs, [p[0] for p in ring], [p[1] for p in ring])
+            px = [tuple(c * upscale for c in inv * (x, y)) for x, y in zip(xs, ys)]
+            if len(px) > 1:
+                draw.line(px + [px[0]], fill=(255, 230, 0), width=2)
+    if label:
+        draw.rectangle([0, 0, 8 + 7 * len(label), 18], fill=(0, 0, 0))
+        draw.text((4, 3), label, fill=(255, 255, 255))
 
 
 def local_cloud_fraction(href: str, bbox: Sequence[float]) -> float | None:

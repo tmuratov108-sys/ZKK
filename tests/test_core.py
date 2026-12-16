@@ -114,3 +114,21 @@ def test_live_snapshot(tmp_path):
     assert s.local_cloud_fraction(item.assets["scl"], bbox) < 0.1
     path = s.crop_visual(item.assets["visual"], bbox, tmp_path / "x.png")
     assert path.stat().st_size > 1000
+
+
+def test_load_zones_and_bbox(tmp_path):
+    import json
+
+    sq = [[[70.0, 54.0], [70.01, 54.0], [70.01, 54.01], [70.0, 54.01], [70.0, 54.0]]]
+    zones = [
+        {"name": "ТОК с. Котовское", "geometry": {"type": "MultiPolygon", "coordinates": [sq]}},
+        {"name": "Весовая с. Каражар", "geometry": {"type": "Polygon", "coordinates": sq}},
+    ]
+    f = tmp_path / "z.json"
+    f.write_text(json.dumps(zones, ensure_ascii=False), encoding="utf-8")
+    picked = s.load_zones(f, "котовское")
+    assert [z["name"] for z in picked] == ["ТОК с. Котовское"]
+    w, so, e, n = s.zones_bbox(picked, margin_km=0)
+    assert (w, so, e, n) == (70.0, 54.0, 70.01, 54.01)
+    w2, so2, *_ = s.zones_bbox(picked, margin_km=1)
+    assert w2 < w and so2 < so

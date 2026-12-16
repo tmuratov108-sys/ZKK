@@ -54,8 +54,11 @@ def build_parser() -> argparse.ArgumentParser:
     dp.add_argument("-a", "--asset", action="append", help="asset key (default: thumbnail); repeatable")
     dp.add_argument("-o", "--out", default="downloads", help="output directory (default: downloads)")
     sn = sub.add_parser("snapshot", help="save true-colour images of a small area around a point")
-    sn.add_argument("lat", type=float, help="latitude, e.g. 52.59")
-    sn.add_argument("lon", type=float, help="longitude, e.g. 41.50")
+    sn.add_argument("lat", type=float, nargs="?", help="latitude, e.g. 52.59 (or use --zones)")
+    sn.add_argument("lon", type=float, nargs="?", help="longitude, e.g. 41.50")
+    sn.add_argument("--zones", help="JSON/GeoJSON file of zones: frame the image on them and draw their outlines")
+    sn.add_argument("--match", help="with --zones: only zones whose name contains this text")
+    sn.add_argument("--margin", type=float, default=0.5, help="with --zones: km of margin around them (default 0.5)")
     sn.add_argument("--size", type=float, default=2.0, help="side of the square in km (default 2)")
     sn.add_argument("--date", help='date interval (default: last 90 days), e.g. "2026-06-01/2026-08-31"')
     sn.add_argument("-n", "--count", type=int, default=3, help="how many clear images to save (default 3)")
@@ -67,7 +70,18 @@ def build_parser() -> argparse.ArgumentParser:
 def _snapshot(args) -> int:
     from datetime import date, timedelta
 
-    bbox = s.bbox_around(args.lat, args.lon, args.size)
+    zones = s.load_zones(args.zones, args.match) if args.zones else []
+    if args.zones:
+        if not zones:
+            print(f"No zones match '{args.match}' in {args.zones}", file=sys.stderr)
+            return 1
+        print(f"{len(zones)} zones selected", file=sys.stderr)
+        bbox = s.zones_bbox(zones, args.margin)
+    elif args.lat is None or args.lon is None:
+        print("error: give lat lon, or --zones FILE", file=sys.stderr)
+        return 2
+    else:
+        bbox = s.bbox_around(args.lat, args.lon, args.size)
     when = args.date or f"{date.today() - timedelta(days=90)}/{date.today()}"
     items = s.search(bbox=bbox, datetime=when, collections=[s.DEFAULT_COLLECTION],
                      max_cloud=95, limit=200, api_url=args.api)
@@ -83,7 +97,8 @@ def _snapshot(args) -> int:
         if cloud is not None and cloud * 100 > args.max_local_cloud:
             print(f"  {day}: skipped, {pct} cloud over the area", file=sys.stderr)
             continue
-        path = s.crop_visual(it.assets["visual"], bbox, f"{args.out}/{day}_{it.id}.png")
+        path = s.crop_visual(it.assets["visual"], bbox, f"{args.out}/{day}_{it.id}.png",
+                             outlines=zones, label=day)
         print(f"  {day}: saved {path} ({pct} cloud)")
         seen_days.add(day)
         saved += 1
