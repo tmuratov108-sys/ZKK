@@ -53,12 +53,54 @@ def build_parser() -> argparse.ArgumentParser:
     dp.add_argument("-c", "--collection", default=s.DEFAULT_COLLECTION)
     dp.add_argument("-a", "--asset", action="append", help="asset key (default: thumbnail); repeatable")
     dp.add_argument("-o", "--out", default="downloads", help="output directory (default: downloads)")
+    sn = sub.add_parser("snapshot", help="save true-colour images of a small area around a point")
+    sn.add_argument("lat", type=float, help="latitude, e.g. 52.59")
+    sn.add_argument("lon", type=float, help="longitude, e.g. 41.50")
+    sn.add_argument("--size", type=float, default=2.0, help="side of the square in km (default 2)")
+    sn.add_argument("--date", help='date interval (default: last 90 days), e.g. "2026-06-01/2026-08-31"')
+    sn.add_argument("-n", "--count", type=int, default=3, help="how many clear images to save (default 3)")
+    sn.add_argument("--max-local-cloud", type=float, default=10, help="max %% cloud over the area itself (default 10)")
+    sn.add_argument("-o", "--out", default="snapshots", help="output directory (default: snapshots)")
     return p
+
+
+def _snapshot(args) -> int:
+    from datetime import date, timedelta
+
+    bbox = s.bbox_around(args.lat, args.lon, args.size)
+    when = args.date or f"{date.today() - timedelta(days=90)}/{date.today()}"
+    items = s.search(bbox=bbox, datetime=when, collections=[s.DEFAULT_COLLECTION],
+                     max_cloud=95, limit=200, api_url=args.api)
+    print(f"{len(items)} captures in {when}; checking clouds over your area...", file=sys.stderr)
+    saved = 0
+    seen_days = set()
+    for it in items:
+        day = (it.datetime or "")[:10]
+        if day in seen_days or "visual" not in it.assets:
+            continue
+        cloud = s.local_cloud_fraction(it.assets["scl"], bbox) if "scl" in it.assets else None
+        pct = "?" if cloud is None else f"{cloud * 100:.0f}%"
+        if cloud is not None and cloud * 100 > args.max_local_cloud:
+            print(f"  {day}: skipped, {pct} cloud over the area", file=sys.stderr)
+            continue
+        path = s.crop_visual(it.assets["visual"], bbox, f"{args.out}/{day}_{it.id}.png")
+        print(f"  {day}: saved {path} ({pct} cloud)")
+        seen_days.add(day)
+        saved += 1
+        if saved >= args.count:
+            break
+    if not saved:
+        print("No clear images in this period; try a longer --date range.", file=sys.stderr)
+        return 1
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.command == "snapshot":
+            return _snapshot(args)
+
         if args.command == "collections":
             for cid, title in s.list_collections(args.api):
                 print(f"{cid}\t{title}")

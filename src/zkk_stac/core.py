@@ -97,3 +97,55 @@ def download_asset(href: str, out_dir: str | Path, filename: str | None = None) 
     with urllib.request.urlopen(href) as resp, open(target, "wb") as fh:
         shutil.copyfileobj(resp, fh)
     return target
+
+
+def bbox_around(lat: float, lon: float, size_km: float) -> list[float]:
+    """A square bbox [west, south, east, north] of size_km sides centred on lat/lon."""
+    import math
+
+    half_lat = size_km / 2 / 111.32
+    half_lon = size_km / 2 / (111.32 * math.cos(math.radians(lat)))
+    return [lon - half_lon, lat - half_lat, lon + half_lon, lat + half_lat]
+
+
+def crop_visual(href: str, bbox: Sequence[float], out_path: str | Path, upscale: int = 4) -> Path:
+    """Cut bbox out of a true-colour Cloud-Optimized GeoTIFF and save it as PNG/JPEG.
+
+    Only the needed part of the (hundreds of MB) file is read over HTTP.
+    Needs the optional extras: pip install 'zkk-stac[imagery]'.
+    """
+    import numpy as np
+    import rasterio
+    from PIL import Image
+    from rasterio.warp import transform_bounds
+    from rasterio.windows import from_bounds
+
+    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"), rasterio.open(href) as src:
+        bounds = transform_bounds("EPSG:4326", src.crs, *bbox)
+        window = from_bounds(*bounds, transform=src.transform).round_offsets().round_lengths()
+        data = src.read([1, 2, 3], window=window, boundless=True, fill_value=0)
+    img = Image.fromarray(np.moveaxis(data, 0, -1).astype("uint8"))
+    if upscale > 1:
+        img = img.resize((img.width * upscale, img.height * upscale), Image.NEAREST)
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out_path)
+    return out_path
+
+
+def local_cloud_fraction(href: str, bbox: Sequence[float]) -> float | None:
+    """Share (0-1) of pixels in bbox that the scene classification (SCL) marks as cloud,
+    cloud shadow or no data. Tile-wide eo:cloud_cover can hide a clear spot, or a cloud over it."""
+    import numpy as np
+    import rasterio
+    from rasterio.warp import transform_bounds
+    from rasterio.windows import from_bounds
+
+    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"), rasterio.open(href) as src:
+        bounds = transform_bounds("EPSG:4326", src.crs, *bbox)
+        window = from_bounds(*bounds, transform=src.transform).round_offsets().round_lengths()
+        scl = src.read(1, window=window, boundless=True, fill_value=0)
+    if scl.size == 0:
+        return None
+    # SCL classes: 0 no data, 1 saturated, 3 cloud shadow, 8/9 cloud, 10 thin cirrus
+    return float(np.isin(scl, [0, 1, 3, 8, 9, 10]).mean())

@@ -8,6 +8,7 @@ dependencies = ["pystac-client>=0.8"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+imagery = ["rasterio>=1.3", "numpy", "pillow"]
 
 [project.scripts]
 stac-search = "zkk_stac.cli:main"

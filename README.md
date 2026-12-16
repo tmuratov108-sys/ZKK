@@ -40,6 +40,26 @@ Download assets of one item (default asset: `thumbnail`; others include `visual`
 stac-search download S2A_42TWL_20261123_0_L2A -a thumbnail -a visual -o downloads
 ```
 
+### Images of a small area (a farm, a field)
+
+A satellite tile is ~110 km wide, so `snapshot` cuts out a square around a point
+and saves only the clear (cloud-free) days as PNG. Needs the imagery extras:
+
+```bash
+pip install -e '.[imagery]'
+stac-search snapshot 52.59 41.50 --size 2 -n 3
+stac-search snapshot 52.59 41.50 --date 2026-05-01/2026-09-30 -n 10
+```
+
+Get latitude/longitude by right-clicking the place in Google Maps or Yandex Maps.
+Clouds are checked over your square itself (scene classification layer), not the whole tile.
+
+What to expect from Sentinel-2:
+- **Detail:** 10 m per pixel. Fields, roads, ponds, crop state and large buildings are visible; cars, people and small sheds are not.
+- **How often:** a new capture every 2-5 days; usable only when there are no clouds (in winter that can be weeks).
+- **Delay:** not live. A capture appears in the catalog within hours to about a day.
+- **History:** archive back to 2015-2017.
+
 ## Python
 
 ```python

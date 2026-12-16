@@ -97,3 +97,20 @@ def test_live_download_thumbnail(tmp_path):
     item = s.search(bbox=[69.2, 41.2, 69.4, 41.4], datetime="2026-11-01/2026-11-30", limit=1)[0]
     path = s.download_asset(item.assets["thumbnail"], tmp_path, "thumb.jpg")
     assert path.read_bytes()[:3] == b"\xff\xd8\xff"  # JPEG header
+
+
+def test_bbox_around_is_square_in_km():
+    w, so, e, n = s.bbox_around(52.59, 41.50, 2)
+    assert abs((n - so) * 111.32 - 2) < 1e-6
+    assert w < 41.50 < e and so < 52.59 < n
+    assert e - w > n - so  # longitude degrees are shorter away from the equator
+
+
+@pytest.mark.live
+def test_live_snapshot(tmp_path):
+    rasterio = pytest.importorskip("rasterio")
+    bbox = s.bbox_around(52.59, 41.50, 1)
+    item = s.search(ids=["S2C_37UFU_20261031_0_L2A"])[0]
+    assert s.local_cloud_fraction(item.assets["scl"], bbox) < 0.1
+    path = s.crop_visual(item.assets["visual"], bbox, tmp_path / "x.png")
+    assert path.stat().st_size > 1000
