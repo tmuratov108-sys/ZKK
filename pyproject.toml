@@ -1,0 +1,24 @@
+[project]
+name = "zkk-stac"
+version = "0.1.0"
+description = "Search and download satellite imagery from STAC APIs"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["pystac-client>=0.8"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+stac-search = "zkk_stac.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["live: hits a real STAC API (deselect with -m 'not live')"]

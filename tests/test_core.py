@@ -1,0 +1,92 @@
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from zkk_stac import cli
+from zkk_stac import core as s
+
+
+def fake_item(item_id="S2A_TEST", cloud=3.5):
+    return SimpleNamespace(
+        id=item_id,
+        collection_id="sentinel-2-l2a",
+        datetime=datetime(2026, 11, 23, 6, 17, tzinfo=timezone.utc),
+        properties={"eo:cloud_cover": cloud},
+        bbox=(69.0, 41.0, 70.0, 42.0),
+        assets={"thumbnail": SimpleNamespace(href="https://example.com/a/preview.jpg")},
+        to_dict=lambda: {"type": "Feature", "id": item_id},
+    )
+
+
+def fake_client(items):
+    client = MagicMock()
+    client.search.return_value.items.return_value = iter(items)
+    return client
+
+
+def test_search_builds_query_and_summarises():
+    client = fake_client([fake_item()])
+    out = s.search(bbox=[69, 41, 70, 42], datetime="2026-11", max_cloud=20, limit=5, client=client)
+
+    kwargs = client.search.call_args.kwargs
+    assert kwargs["bbox"] == [69, 41, 70, 42]
+    assert kwargs["collections"] == ["sentinel-2-l2a"]
+    assert kwargs["query"] == {"eo:cloud_cover": {"lte": 20}}
+    assert kwargs["max_items"] == 5
+    assert out[0].id == "S2A_TEST"
+    assert out[0].cloud_cover == 3.5
+    assert out[0].datetime.startswith("2026-11-23T06:17")
+    assert out[0].assets["thumbnail"].endswith("preview.jpg")
+
+
+def test_search_without_cloud_filter_sends_no_query():
+    client = fake_client([])
+    assert s.search(client=client) == []
+    assert client.search.call_args.kwargs["query"] is None
+
+
+@pytest.mark.parametrize("kwargs", [{"bbox": [1, 2, 3]}, {"max_cloud": 150}])
+def test_search_rejects_bad_input(kwargs):
+    with pytest.raises(ValueError):
+        s.search(client=MagicMock(), **kwargs)
+
+
+def test_cli_bbox_parsing():
+    assert cli._bbox("69.2,41.2,69.4,41.4") == [69.2, 41.2, 69.4, 41.4]
+    with pytest.raises(Exception):
+        cli._bbox("1,2,3")
+
+
+def test_cli_search_table(monkeypatch, capsys):
+    monkeypatch.setattr(s, "open_client", lambda url: fake_client([fake_item()]))
+    assert cli.main(["search", "--bbox", "69,41,70,42", "--max-cloud", "10"]) == 0
+    out = capsys.readouterr().out
+    assert "S2A_TEST" in out and "3.5" in out
+
+
+def test_cli_search_geojson(monkeypatch, capsys):
+    monkeypatch.setattr(s, "open_client", lambda url: fake_client([fake_item()]))
+    assert cli.main(["search", "-f", "geojson"]) == 0
+    assert '"FeatureCollection"' in capsys.readouterr().out
+
+
+def test_cli_download_unknown_asset(monkeypatch, capsys):
+    monkeypatch.setattr(s, "open_client", lambda url: fake_client([fake_item()]))
+    assert cli.main(["download", "S2A_TEST", "-a", "red"]) == 1
+    assert "Available: thumbnail" in capsys.readouterr().err
+
+
+def test_cli_download(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(s, "open_client", lambda url: fake_client([fake_item()]))
+    calls = []
+    monkeypatch.setattr(s, "download_asset", lambda href, out, name: calls.append((href, name)) or tmp_path / name)
+    assert cli.main(["download", "S2A_TEST", "-o", str(tmp_path)]) == 0
+    assert calls == [("https://example.com/a/preview.jpg", "S2A_TEST_thumbnail.jpg")]
+
+
+@pytest.mark.live
+def test_live_earth_search():
+    items = s.search(bbox=[69.2, 41.2, 69.4, 41.4], datetime="2026-11-01/2026-11-30", max_cloud=20, limit=2)
+    assert items and all(i.cloud_cover <= 20 for i in items)
