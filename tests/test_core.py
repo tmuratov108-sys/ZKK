@@ -90,3 +90,10 @@ def test_cli_download(monkeypatch, tmp_path, capsys):
 def test_live_earth_search():
     items = s.search(bbox=[69.2, 41.2, 69.4, 41.4], datetime="2026-11-01/2026-11-30", max_cloud=20, limit=2)
     assert items and all(i.cloud_cover <= 20 for i in items)
+
+
+@pytest.mark.live
+def test_live_download_thumbnail(tmp_path):
+    item = s.search(bbox=[69.2, 41.2, 69.4, 41.4], datetime="2026-11-01/2026-11-30", limit=1)[0]
+    path = s.download_asset(item.assets["thumbnail"], tmp_path, "thumb.jpg")
+    assert path.read_bytes()[:3] == b"\xff\xd8\xff"  # JPEG header
